@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HAKU // CORESHELL</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { background: #0a0a0a; color: #d1d1d1; font-family: 'Courier New', monospace; margin: 0; padding: 0; display: flex; height: 100vh; overflow: hidden; }
+        
+        /* Barra Lateral (Sidebar) */
+        #sidebar { width: 280px; background: #111; border-right: 1px solid #222; display: flex; flex-direction: column; transition: transform 0.3s ease; z-index: 10; }
+        .sidebar-header { padding: 15px; border-bottom: 1px solid #222; font-weight: bold; color: #00ff41; display: flex; justify-content: space-between; align-items: center; }
+        #new-chat-btn { background: #222; color: #fff; border: 1px solid #333; padding: 8px; width: 100%; margin: 10px 0; cursor: pointer; font-family: inherit; }
+        #chat-list { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+        .chat-item { padding: 10px; background: #151515; border: 1px solid #222; cursor: pointer; border-radius: 4px; font-size: 14px; truncate: overflow; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .chat-item.active { border-color: #00ff41; color: #fff; background: #1a1a1a; }
+        
+        /* Contenedor Principal */
+        #main { flex: 1; display: flex; flex-direction: column; height: 100vh; position: relative; }
+        #top-bar { background: #111; padding: 10px; display: flex; align-items: center; border-bottom: 1px solid #222; gap: 15px; }
+        #menu-toggle { background: transparent; border: 1px solid #00ff41; color: #00ff41; padding: 5px 10px; cursor: pointer; font-size: 16px; }
+        #current-title { font-weight: bold; font-size: 14px; color: #fff; }
+        
+        /* Ventana de Chat */
+        #chat { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 20px; }
+        .msg { padding: 12px; border-left: 2px solid #333; white-space: pre-wrap; line-height: 1.5; }
+        .user { color: #888; text-align: right; border-left: none; border-right: 2px solid #00ff41; background: rgba(0,255,65,0.02); }
+        .haku { color: #fff; background: rgba(255,255,255,0.01); }
+        
+        /* Área de Entrada */
+        #input-area { display: flex; gap: 10px; padding: 15px; border-top: 1px solid #222; background: #0a0a0a; }
+        input { flex: 1; background: #111; border: 1px solid #333; color: white; padding: 12px; border-radius: 4px; font-family: inherit; }
+        input:focus { border-color: #00ff41; outline: none; }
+        button { background: #111; color: #00ff41; border: 1px solid #00ff41; padding: 12px 20px; cursor: pointer; font-family: inherit; font-weight: bold; }
+
+        /* Adaptabilidad Móvil */
+        @media (max-width: 768px) {
+            #sidebar { position: absolute; left: 0; top: 0; bottom: 0; transform: translateX(-100%); }
+            #sidebar.open { transform: translateX(0); }
+        }
+    </style>
+</head>
+<body>
+
+<div id="sidebar">
+    <div class="sidebar-header">
+        <span>HAKU ARCHIVOS</span>
+        <button onclick="toggleMenu()" style="padding:2px 6px; font-size:12px;">X</button>
+    </div>
+    <div style="padding: 0 10px;">
+        <button id="new-chat-btn" onclick="createNewChat()">+ NUEVO PROYECTO</button>
+    </div>
+    <div id="chat-list"></div>
+</div>
+
+<div id="main">
+    <div id="top-bar">
+        <button id="menu-toggle" onclick="toggleMenu()">☰ PROYECTOS</button>
+        <div id="current-title">Cargando...</div>
+    </div>
+    
+    <div id="chat"></div>
+    
+    <div id="input-area">
+        <input type="text" id="userInput" placeholder="Escribe aquí..." autocomplete="off">
+        <button onclick="sendMessage()">SEND</button>
+    </div>
+</div>
+
+<script>
+    // URL inyectada y asegurada con HTTPS
+    const WORKER_URL = 'https://sweet-moon-221a.villajonas09.workers.dev';
+
+    let projects = JSON.parse(localStorage.getItem('haku_projects')) || {};
+    let currentProjectId = localStorage.getItem('haku_current_id') || '';
+
+    const chatContainer = document.getElementById('chat');
+    const inputField = document.getElementById('userInput');
+    const chatListContainer = document.getElementById('chat-list');
+    const currentTitleElement = document.getElementById('current-title');
+    const sidebar = document.getElementById('sidebar');
+
+    function toggleMenu() {
+        sidebar.classList.toggle('open');
+    }
+
+    function saveToStorage() {
+        localStorage.setItem('haku_projects', JSON.stringify(projects));
+        localStorage.setItem('haku_current_id', currentProjectId);
+    }
+
+    function createNewChat() {
+        const title = prompt("Nombre del Ebook o Proyecto (Ej: 'Thriller Erótico - Cap 1' o 'Fallo Script Auth'):");
+        if (!title) return;
+        
+        const id = 'p_' + Date.now();
+        projects[id] = { title: title, history: [] };
+        currentProjectId = id;
+        
+        saveToStorage();
+        renderSidebar();
+        loadChat();
+        if(window.innerWidth <= 768) toggleMenu();
+    }
+
+    function renderSidebar() {
+        chatListContainer.innerHTML = '';
+        Object.keys(projects).forEach(id => {
+            const item = document.createElement('div');
+            item.className = `chat-item ${id === currentProjectId ? 'active' : ''}`;
+            item.innerText = projects[id].title;
+            item.onclick = () => {
+                currentProjectId = id;
+                saveToStorage();
+                renderSidebar();
+                loadChat();
+                if(window.innerWidth <= 768) toggleMenu();
+            };
+            chatListContainer.appendChild(item);
+        });
+    }
+
+    function loadChat() {
+        chatContainer.innerHTML = '';
+        if (!currentProjectId || !projects[currentProjectId]) {
+            currentTitleElement.innerText = "Ningún proyecto activo";
+            return;
+        }
+        
+        const current = projects[currentProjectId];
+        currentTitleElement.innerText = current.title.toUpperCase();
+        
+        current.history.forEach(msg => {
+            const cssClass = msg.role === 'user' ? 'user' : 'haku';
+            chatContainer.innerHTML += `<div class="msg ${cssClass}">${msg.content}</div>`;
+        });
+        chatContainer.scrollTop = chatContainer.scrollHeight;
+    }
+
+    async function sendMessage() {
+        const text = inputField.value.trim();
+        if (!text || !currentProjectId) return;
+
+        chatContainer.innerHTML += `<div class="msg user">${text}</div>`;
+        projects[currentProjectId].history.push({ role: 'user', content: text });
+        inputField.value = '';
+        chatContainer.scrollTop = chatContainer.scrollHeight;
+        saveToStorage();
+
+        try {
+            const response = await fetch(WORKER_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ json: { messages: projects[currentProjectId].history } })
+            });
+
+            const data = await response.json();
+            
+            // Verificación de errores en la respuesta del Worker o OpenRouter
+            if (data.error) throw new Error(data.error);
+            if (!data.choices || !data.choices[0]) throw new Error("Respuesta inválida de la API");
+
+            const hakuResponse = data.choices[0].message.content;
+
+            chatContainer.innerHTML += `<div class="msg haku">${hakuResponse}</div>`;
+            projects[currentProjectId].history.push({ role: 'assistant', content: hakuResponse });
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+            saveToStorage();
+
+        } catch (error) {
+            chatContainer.innerHTML += `<div class="msg haku" style="color:#ff3333;">[ERROR: ${error.message}. Revisa el código de tu Worker o la API Key de OpenRouter.]</div>`;
+        }
+    }
+
+    inputField.addEventListener("keyup", function(event) {
+        if (event.key === "Enter") {
+            sendMessage();
+        }
+    });
+
+    if (!currentProjectId && Object.keys(projects).length > 0) {
+        currentProjectId = Object.keys(projects)[0];
+    }
+    renderSidebar();
+    loadChat();
+</script>
+</body>
+</html>
